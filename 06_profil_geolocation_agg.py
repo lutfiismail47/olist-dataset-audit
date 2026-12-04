@@ -1,0 +1,21 @@
+import pandas as pd, glob
+import sys; D=sys.argv[1].rstrip('/')+'/'
+L=lambda n,**k: pd.read_csv(glob.glob(D+'*'+n)[0],dtype=str,**k)
+g=pd.read_csv(glob.glob(D+'*geolocation_agg.csv')[0],dtype={'geolocation_zip_code_prefix':str})
+c,s=L('customers_dataset.csv'),L('sellers_dataset.csv')
+print(g.shape, g.geolocation_zip_code_prefix.is_unique, g.isna().sum().to_dict())
+print(g.describe().T.to_string())
+cz,sz=set(c.customer_zip_code_prefix),set(s.seller_zip_code_prefix); gz=set(g.geolocation_zip_code_prefix)
+print('cust zip distinct',len(cz),'not in geo',len(cz-gz),'| rows',c.customer_zip_code_prefix.isin(cz-gz).sum())
+print('seller zip distinct',len(sz),'not in geo',len(sz-gz),'| rows',s.seller_zip_code_prefix.isin(sz-gz).sum())
+print('geo zips unused by cust/sellers:',len(gz-cz-sz))
+print('lat/lng outside Brazil bbox (agg):',((g.lat<-34)|(g.lat>6)|(g.lng<-74)|(g.lng>-34)).sum())
+print(g[(g.lat<-34)|(g.lat>6)|(g.lng<-74)|(g.lng>-34)].head(5).to_string())
+print('multi-state zips:'); print(g[g.jumlah_variasi_state>1][['geolocation_zip_code_prefix','kota','negara_bagian','jumlah_titik','jumlah_variasi_state']].to_string())
+print('jumlah_titik: min/median/max',g.jumlah_titik.min(),g.jumlah_titik.median(),g.jumlah_titik.max())
+print('kota sample w/ non-ascii/odd:',g[g.kota.str.contains(r'[^a-z \-]',regex=True)].kota.head(8).tolist(), (g.kota.str.contains(r'[^a-z \-]',regex=True)).sum())
+# state mismatch vs customers/sellers
+m=c.drop_duplicates('customer_zip_code_prefix').merge(g,left_on='customer_zip_code_prefix',right_on='geolocation_zip_code_prefix')
+print('cust zip state != geo mode state:',(m.customer_state!=m.negara_bagian).sum(),'of',len(m))
+m=s.drop_duplicates('seller_zip_code_prefix').merge(g,left_on='seller_zip_code_prefix',right_on='geolocation_zip_code_prefix')
+print('seller zip state != geo mode state:',(m.seller_state!=m.negara_bagian).sum(),'of',len(m))
