@@ -1,0 +1,8 @@
+# Python environments (do not commit)
+venv_olist/
+.venv/
+venv/
+__pycache__/
+*.pyc
+# Dataset files (CC BY-NC-SA 4.0, download from Kaggle instead)
+*.csv
