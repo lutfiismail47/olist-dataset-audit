@@ -1,34 +1,31 @@
-# Olist Dataset Audit
+# Olist dataset audit
 
-A Python-based data quality and relational integrity audit for the Brazilian E-Commerce Public Dataset by Olist.
+Python (pandas) scripts that audit the Brazilian E-Commerce Public Dataset by Olist before any database design: primary and foreign keys, missing values, duplicates, cardinalities, functional dependencies, and normalization problems. The output is saved in `hasil_audit.txt`.
 
-The scripts verify primary and foreign keys, null values, cardinality, functional dependencies, normalization issues, payment/item consistency, and geolocation aggregates. The audit output is collected in `hasil_audit.txt`.
+The resulting schema, import, validation, anomaly tests, and index benchmark are in a companion repository: <https://github.com/lutfiismail47/olist-dataset-scripts>.
 
-## Dataset
+## Dataset and license
 
-Place the Olist CSV files in a local directory before running the audit.
+The dataset is not included. Download it from Kaggle: [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (Olist and A. Sionek), distributed under **CC BY-NC-SA 4.0**. Use it for non-commercial purposes and credit the source. Do not commit the CSV files to this repository.
 
-The scripts use glob patterns, so the following standard filenames are supported:
+`hasil_audit.txt` quotes a few rows of the dataset (duplicate review records) as examples; they remain subject to the dataset license.
+
+Place these files in one folder (the scripts match file names by suffix):
 
 - `olist_customers_dataset.csv`
 - `olist_orders_dataset.csv`
 - `olist_order_items_dataset.csv`
-- `olist_payments_dataset.csv`
+- `olist_order_payments_dataset.csv`
 - `olist_order_reviews_dataset.csv`
 - `olist_products_dataset.csv`
 - `olist_sellers_dataset.csv`
 - `product_category_name_translation.csv`
-- `geolocation_agg.csv`
-
-The raw dataset and the aggregated geolocation file are not committed to this repository.
+- `olist_geolocation_agg.csv` (only for script 06; see below)
 
 ## Requirements
 
-- Python 3
-- pandas
-- Bash
-
-The repository includes a pre-created virtual environment at `venv_olist/`, although creating a fresh environment is recommended.
+- Python 3 (3.12.3 was used) and pandas 3.1.2
+- Bash (only for `run_audit.sh`)
 
 ```bash
 python3 -m venv .venv
@@ -36,116 +33,58 @@ source .venv/bin/activate
 pip install pandas
 ```
 
-## Running the Audit
-
-Run the audit script with the directory containing the CSV files:
+## Run
 
 ```bash
 chmod +x run_audit.sh
-./run_audit.sh /path/to/olist/csv
+./run_audit.sh /path/to/olist-csv      # runs 01 to 06 and writes hasil_audit.txt
+python3 04_uji_fd_normalisasi.py /path/to/olist-csv   # or run a single script
 ```
 
-The script executes every numbered Python script in sequence and writes the complete report to `hasil_audit.txt`.
+All scripts read every column as text and work on the **raw** CSV files, so the counts are those of the source data before any cleaning.
 
-A single audit script can also be run independently:
+### Geolocation file (script 06)
+
+Script 06 reads an aggregated geolocation file with one row per zip prefix. It is created from the raw `olist_geolocation_dataset.csv` by `agregasi_geolocation.py` in the companion repository, which also writes `geolocation_profil.txt` (row count, exact duplicate rows, zip codes with more than one city spelling or state):
 
 ```bash
-python3 01_audit_kualitas_data.py /path/to/olist/csv
+python3 agregasi_geolocation.py olist_geolocation_dataset.csv   # writes olist_geolocation_agg.csv
 ```
 
-## Audit Coverage
+Put `olist_geolocation_agg.csv` in the same folder as the other CSV files. Without it, script 06 stops with an error. The raw-file counts reported in the paper for geolocation (1,000,163 rows; 261,831 exact duplicates) come from `geolocation_profil.txt`, not from `hasil_audit.txt`.
 
-### `01_audit_kualitas_data.py`
+## What each script checks
 
-Performs the main quality audit:
+| Script | Checks |
+|---|---|
+| `01_audit_kualitas_data.py` | Shapes, nulls, distinct values, duplicate rows; primary-key uniqueness; foreign-key orphans; cardinalities; nulls by order status; zip formatting; functional dependencies of locations; products and review anomalies; item price versus payment consistency |
+| `02_audit_tambahan.py` | Customers with several locations (e.g. `customer_unique_id -> zip`); orders without payments or items; undefined payment types; duplicate reviews; seller zip/state conflicts and city formatting |
+| `03_uji_fd_ulasan.py` | Whether review attributes differ among rows that share a `review_id`; whether `customer_id` determines the customer profile |
+| `04_uji_fd_normalisasi.py` | Functional dependency tests as (violating determinant values, distinct determinant values): customer and seller location, `order_items` and `order_payments` dependencies, review attributes, product categories; non-atomic city cells; seller zip codes also present in the customer data |
+| `05_profil_relasi.py` | Products and sellers without orders, repeated products in an order, orders with several sellers, products sold by several sellers |
+| `06_profil_geolocation_agg.py` | Coverage of customer and seller zip prefixes in the aggregated geolocation file, coordinate bounds, zip prefixes with several states |
 
-- Row shapes, null counts, unique values, and column lengths
-- Duplicate rows
-- Primary-key uniqueness
-- Foreign-key orphan checks
-- Cardinality distributions
-- Null patterns by order status
-- ZIP-code formatting
-- Functional dependencies
-- Product and review anomalies
-- Item price and freight consistency
+A functional dependency X -> Y is tested by counting the values of X that map to more than one distinct value of Y. Zero violations means the dependency holds **in this data**; it does not prove it for all Olist orders.
 
-### `02_audit_tambahan.py`
+## Findings used in the paper
 
-Checks additional relationship and consistency rules:
+| Finding | Source |
+|---|---|
+| `zip -> state` (customers): 0 of 14,994; `zip -> city`: 39 of 14,994 | `04` and `01` |
+| `customer_unique_id -> zip`: 250 of 96,096 | `04` and `02` |
+| `zip -> state` (sellers): 17 of 2,246 | `04` and `01` |
+| `review_id -> review attributes`: 0 of 98,410 (0 of 789 duplicated ids) | `04` and `03` |
+| 814 duplicated review records; 789 `review_id` used by more than one order (at most 3); 547 orders with more than one `review_id` | `01` and `04` |
+| 775 orders without items, 1 without payment, 768 without review | `01` |
+| 610 products without a category; 2 categories used by products but missing from the translation file | `01` |
+| 8 delivered orders without a delivery date | `01` |
+| Non-atomic city cells: 19 in sellers, 1 in customers | `04` |
+| 3,095 sellers, 3,004 of them with a zip prefix that also occurs in the customer data (91 do not) | `04` |
+| `(order_id, seller_id) -> shipping_limit_date` and `(order_id, product_id, seller_id) -> price`: 0 violations | `04` |
 
-- Multiple locations associated with one customer
-- Orders without payments or items
-- Undefined payment types
-- Duplicate reviews
-- Payment and item-value mismatches
-- Seller ZIP/state conflicts
-- Seller city formatting
+Other results in `hasil_audit.txt` (for example 382 orders whose item and freight total differs from the payment total) are not used in the paper.
 
-### `03_uji_fd_ulasan.py`
+## Notes
 
-Examines review and customer functional dependencies:
-
-- Duplicate `review_id` consistency
-- Whether review attributes differ across duplicate IDs
-- Whether `customer_id` determines customer profile fields
-
-### `04_uji_fd_normalisasi.py`
-
-Tests normalization and functional dependencies across the dataset:
-
-- Customer and seller location dependencies
-- Partial dependencies in orders, items, and payments
-- Review identifier consistency
-- Product-category dependencies
-- Atomicity issues in city and review text fields
-- Redundant ZIP/state and review data estimates
-
-### `05_profil_relasi.py`
-
-Profiles relationships between products, sellers, customers, and orders:
-
-- Unordered products
-- Sellers with no item records
-- Repeated products in an order
-- Orders containing multiple sellers or products
-- Products sold by multiple sellers
-
-### `06_profil_geolocation_agg.py`
-
-Validates the aggregated geolocation data:
-
-- ZIP-code uniqueness and null values
-- Customer and seller ZIP coverage
-- Latitude and longitude bounds
-- ZIP codes associated with multiple states
-- State mismatches with customer and seller records
-- Geolocation city and coordinate anomalies
-
-## Repository Structure
-
-```text
-01_audit_kualitas_data.py
-02_audit_tambahan.py
-03_uji_fd_ulasan.py
-04_uji_fd_normalisasi.py
-05_profil_relasi.py
-06_profil_geolocation_agg.py
-run_audit.sh
-hasil_audit.txt
-venv_olist/
-```
-
-## Example Findings
-
-An earlier run is saved in `hasil_audit.txt`. It reported findings such as:
-
-- 814 duplicate review IDs
-- 775 orders without items
-- 382 order item/payment mismatches
-- 610 products without category information
-- 157 customer ZIP prefixes missing from the geolocation aggregate
-- 23 seller ZIP/state mismatches against the geolocation data
-- 11 aggregated coordinates outside the configured Brazil latitude/longitude bounds
-
-Results depend on the exact dataset version and the generated `geolocation_agg.csv` file.
+- Results depend on the exact dataset version.
+- The saved `hasil_audit.txt` comes from one run of `run_audit.sh`.
